@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>混凝土養護模擬 Concrete Curing</title>
+<style>
+:root{--bg:#141210;--card:#211d19;--card2:#2a251f;--ink:#f3ede4;--mut:#b8ab98;--acc:#f59e0b;--acc2:#38bdf8;--bad:#f87171;--ok:#4ade80;--line:#3d362c}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,"Noto Sans TC",sans-serif;line-height:1.55}
+header{padding:22px 16px 6px;max-width:1060px;margin:auto}h1{margin:0;font-size:1.65rem}h1 span{color:var(--acc);font-size:1rem;display:block;letter-spacing:.12em}
+.sub{color:var(--mut);margin:.4rem 0 0}main{max-width:1060px;margin:auto;padding:12px 16px 30px;display:grid;gap:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px 18px}
+label{font-size:.86rem;color:var(--mut);display:block}label b{color:var(--ink);float:right;font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:var(--acc)}select{width:100%;padding:8px;border-radius:8px;background:var(--card2);color:var(--ink);border:1px solid var(--line)}
+canvas{width:100%;height:auto;display:block;background:#191612;border-radius:10px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px}
+.stat{background:var(--card2);border-radius:10px;padding:10px}.stat .v{font-size:1.3rem;font-weight:700;font-variant-numeric:tabular-nums}.stat .k{font-size:.78rem;color:var(--mut)}
+.warn{border-left:5px solid var(--ok);padding:10px 14px;background:var(--card2);border-radius:8px}
+.warn.mid{border-color:var(--acc)}.warn.high{border-color:var(--bad)}
+button{background:var(--acc);border:0;color:#1c1405;font-weight:700;padding:9px 18px;border-radius:9px;cursor:pointer;font-size:.95rem}
+button.ghost{background:var(--card2);color:var(--ink);border:1px solid var(--line)}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.legend{font-size:.82rem;color:var(--mut)}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin:0 4px 0 10px}
+footer{max-width:1060px;margin:auto;padding:0 16px 34px;color:var(--mut);font-size:.82rem}
+code{color:var(--acc2)}h2{font-size:1.05rem;margin:.2rem 0 .7rem}
+@media(min-width:820px){.cols{display:grid;grid-template-columns:340px 1fr;gap:14px;align-items:start}}
+</style>
+</head>
+<body>
+<header>
+<h1>混凝土養護模擬<span>CONCRETE CURING · MASS CONCRETE THERMAL</span></h1>
+<p class="sub">一維水化熱傳導 PDE（顯式有限差分）耦合 Arrhenius 水化動力學與成熟度法強度成長，評估大體積混凝土核心溫升、內外溫差與熱裂縫風險。</p>
+</header>
+<main>
+<div class="cols">
+<section class="card"><h2>澆置與環境參數</h2><div class="grid" style="grid-template-columns:1fr">
+<label>構件厚度 <b id="v-thick"></b><input type="range" id="thick" min="0.4" max="4" step="0.1" value="2"></label>
+<label>水泥用量 <b id="v-cement"></b><input type="range" id="cement" min="180" max="450" step="10" value="320"></label>
+<label>澆置溫度 <b id="v-tplace"></b><input type="range" id="tplace" min="5" max="35" step="1" value="22"></label>
+<label>環境平均溫度 <b id="v-tamb"></b><input type="range" id="tamb" min="0" max="38" step="1" value="24"></label>
+<label>環境日溫差振幅 <b id="v-tamp"></b><input type="range" id="tamp" min="0" max="10" step="0.5" value="4"></label>
+<label>表面散熱係數 h（保溫越好越小）<b id="v-h"></b><input type="range" id="h" min="0.5" max="25" step="0.5" value="6"></label>
+<label>28 天設計強度 f<sub>ck</sub> <b id="v-fck"></b><input type="range" id="fck" min="21" max="60" step="1" value="35"></label>
+<label>外部約束係數 R <b id="v-restraint"></b><input type="range" id="restraint" min="0" max="1" step="0.05" value="0.5"></label>
+<label>水泥種類（水化熱 / 強度發展）<select id="ctype">
+<option value="rapid">早強型（高水化熱、快）</option>
+<option value="normal" selected>普通型</option>
+<option value="slow">低熱／緩凝型（低水化熱、慢）</option></select></label>
+<label>散熱邊界<select id="boundary">
+<option value="both" selected>上下雙面散熱（牆／版）</option>
+<option value="top">僅頂面散熱、底部絕熱（基礎版）</option></select></label>
+<label>模擬天數 <b id="v-days"></b><input type="range" id="days" min="3" max="28" step="1" value="14"></label>
+</div>
+<div class="row" style="margin-top:12px">
+<button id="play">▶ 播放時間</button>
+<button class="ghost" data-preset="mass">大體積基礎</button>
+<button class="ghost" data-preset="thin">薄版</button>
+<button class="ghost" data-preset="insul">加強保溫</button>
+<button class="ghost" data-preset="cold">寒流澆置</button>
+</div>
+<label style="margin-top:12px">檢視時刻 <b id="v-time"></b><input type="range" id="time" min="0" max="336" step="1" value="72"></label>
+</section>
+<div style="display:grid;gap:14px">
+<section class="card"><h2>溫度歷程（核心／表面／溫差）</h2>
+<canvas id="chart" width="880" height="340"></canvas>
+<p class="legend"><span class="dot" style="background:#f87171"></span>核心溫度<span class="dot" style="background:#38bdf8"></span>表面溫度<span class="dot" style="background:#f59e0b"></span>內外溫差 ΔT<span class="dot" style="background:#888"></span>20°C 溫差警戒線</p>
+</section>
+<section class="card"><h2>厚度方向溫度剖面（檢視時刻）</h2>
+<canvas id="profile" width="880" height="240"></canvas>
+<p class="legend">橫軸為距底面深度，曲線越凸代表核心熱量越難排出；表面溫度由對流邊界 h 與環境溫度決定。</p>
+</section>
+</div>
+</div>
+<section class="stats" id="stats"></section>
+<div class="warn" id="verdict"></div>
+<section class="card"><h2>模型說明</h2>
+<p>熱傳導方程式 <code>ρc·∂T/∂t = k·∂²T/∂x² + ρc·ΔT<sub>ad</sub>·dξ/dt</code>，以 N=41 節點顯式有限差分求解，時間步長自動滿足穩定條件 <code>Fo = α·dt/dx² ≤ 0.4</code>。水化程度 ξ 的速率採 Arrhenius 溫度加速：<code>dξ/dt = k<sub>h</sub>(1−ξ)<sup>1.5</sup>·exp[Q(1/T<sub>ref</sub> − 1/T)]</code>，Q≈4000 K——核心越熱、水化越快、放熱越快，形成正回饋。</p>
+<p>絕熱溫升 <code>ΔT<sub>ad</sub> = 水泥用量 × 水化熱 / (ρc)</code>。強度以成熟度法估計：等效齡期 <code>t<sub>e</sub> = Σ exp[Q(1/T<sub>ref</sub>−1/T)]·dt</code>（T<sub>ref</sub>=20°C），再代入 CEB-FIP 強度發展式 <code>f(t<sub>e</sub>) = f<sub>ck</sub>·exp[s(1−√(28/t<sub>e</sub>))]</code>；Nurse–Saul 成熟度以基準溫度 −10°C 累計。熱應力粗估 <code>σ ≈ R·E(t<sub>e</sub>)·α<sub>T</sub>·ΔT/(1+φ)</code>，與當時抗拉強度比較得開裂風險指數。</p>
+<p>實務上大體積混凝土常以內外溫差 ≤ 20°C、降溫速率與最高溫度作為管制目標，並以低熱水泥、預冷骨材、埋設冷卻水管、保溫養護（降低 h 使表面不致過冷）等手段控制。本頁數值為教學尺度的簡化估計。</p>
+</section>
+</main>
+<footer>免責聲明：本網站為非營利教育用途之教學模型，參數與結果均為簡化示意，非工程設計依據，不得用於實際澆置、養護或裂縫評估決策；實際工程應依設計規範與專業技師判斷。</footer>
+<script>
+(function(){
+'use strict';
+var RHO_C=2.4e6;            // J/(m3 K) volumetric heat capacity
+var K_COND=2.5;             // W/(m K)
+var ALPHA=K_COND/RHO_C;     // m2/s thermal diffusivity
+var Q_ARR=4000;             // K, Ea/R
+var T_REF=293.15;           // 20 C in K
+var CEMENT={
+  rapid:{heat:400e3,kh:0.055,s:0.20,label:'早強型'},
+  normal:{heat:350e3,kh:0.038,s:0.25,label:'普通型'},
+  slow:{heat:280e3,kh:0.024,s:0.38,label:'低熱型'}
+};
+function adiabaticRise(cementKg,heatJkg){return cementKg*heatJkg/RHO_C;}
+function arrheniusFactor(tempC){
+  return Math.exp(Q_ARR*(1/T_REF-1/(tempC+273.15)));
+}
+function maturityNS(tempC,hours){return Math.max(0,tempC-(-10))*hours;} // degC-hours, datum -10C
+function strengthCEB(teDays,fck,s){
+  if(teDays<=0)return 0;
+  return fck*Math.exp(s*(1-Math.sqrt(28/teDays)));
+}
+function tensileStrength(fc){return fc<=0?0:0.3*Math.pow(fc,2/3);} // MPa, fctm approx
+function elasticModulus(teDays,fck,s){
+  var f=strengthCEB(teDays,fck,s);
+  var E28=22000*Math.pow((fck+8)/10,0.3); // MPa, EC2-style
+  return fck>0?E28*Math.pow(Math.max(0,f)/fck,0.3):0;
+}
+// Thermal stress estimate: sigma = R * E * alphaT * dT / (1+phi), phi creep ~1
+function thermalStress(dT,teDays,fck,s,restraint){
+  var E=elasticModulus(teDays,fck,s);
+  return restraint*E*10e-6*dT/2;
+}
+function riskIndex(dT,teDays,fck,s,restraint){
+  var ft=tensileStrength(strengthCEB(teDays,fck,s));
+  if(ft<=0)return 0;
+  return thermalStress(dT,teDays,fck,s,restraint)/ft;
+}
+var DEFAULTS={thick:2,cement:320,tplace:22,tamb:24,tamp:4,h:6,fck:35,restraint:0.5,ctype:'normal',boundary:'both',days:14};
+function simulate(p){
+  p=Object.assign({},DEFAULTS,p||{});
+  var ct=CEMENT[p.ctype]||CEMENT.normal;
+  var N=41,L=p.thick,dx=L/(N-1);
+  var dTad=adiabaticRise(p.cement,ct.heat);
+  var alphaH=ALPHA*3600;                 // m2/h
+  var dtStable=0.4*dx*dx/alphaH;         // hours, Fo=0.4
+  var dt=Math.min(0.25,dtStable);
+  var totalH=p.days*24;
+  var steps=Math.ceil(totalH/dt); dt=totalH/steps;
+  var Fo=alphaH*dt/(dx*dx);
+  var T=new Float64Array(N),xi=new Float64Array(N),Tn=new Float64Array(N);
+  for(var i=0;i<N;i++)T[i]=p.tplace;
+  var hTop=p.h,hBot=(p.boundary==='top'?0:p.h);
+  // surface node half-cell: dT/dt = (2 alpha/dx^2)(T1-T0) - (2h/(rho c dx))(T0-Tamb) + source
+  var conv=2*3600/(RHO_C*dx);            // per hour per (W/m2K)
+  var series=[],profiles=[];
+  var teCore=0,teSurf=0,matCore=0;
+  var peakCore=-1e9,peakCoreT=0,maxDT=0,maxDTT=0,maxRisk=0,maxRiskT=0;
+  var recordEvery=Math.max(1,Math.round(1/dt));
+  function snapshot(t){
+    var core=T[Math.floor(N/2)],surf=Math.min(T[0],T[N-1]);
+    var dT=core-surf;
+    var teD=teCore/24;
+    var risk=riskIndex(Math.max(0,dT),Math.max(teD,0.02),p.fck,ct.s,p.restraint);
+    series.push({t:t,core:core,surf:surf,dT:dT,amb:ambAt(t),
+      xiCore:xi[Math.floor(N/2)],teDays:teD,
+      fcCore:strengthCEB(teD,p.fck,ct.s),
+      fcSurf:strengthCEB(teSurf/24,p.fck,ct.s),
+      maturity:matCore,risk:risk});
+    profiles.push(Array.prototype.slice.call(T));
+    if(core>peakCore){peakCore=core;peakCoreT=t;}
+    if(dT>maxDT){maxDT=dT;maxDTT=t;}
+    if(risk>maxRisk){maxRisk=risk;maxRiskT=t;}
+  }
+  function ambAt(t){return p.tamb+p.tamp*Math.sin(2*Math.PI*(t-9)/24);}
+  snapshot(0);
+  for(var step=1;step<=steps;step++){
+    var t=step*dt,tamb=ambAt(t-dt/2);
+    for(i=0;i<N;i++){
+      var rate=ct.kh*Math.pow(Math.max(0,1-xi[i]),1.5)*arrheniusFactor(T[i]);
+      var dxi=Math.min(rate*dt,1-xi[i]);
+      xi[i]+=dxi;
+      var src=dTad*dxi; // degC added this step
+      if(i===0){
+        Tn[i]=T[i]+2*Fo*(T[1]-T[i])-conv*hBot*dt*(T[i]-tamb)+src;
+      }else if(i===N-1){
+        Tn[i]=T[i]+2*Fo*(T[N-2]-T[i])-conv*hTop*dt*(T[i]-tamb)+src;
+      }else{
+        Tn[i]=T[i]+Fo*(T[i-1]-2*T[i]+T[i+1])+src;
+      }
+    }
+    var tmp=T;T=Tn;Tn=tmp;
+    teCore+=arrheniusFactor(T[Math.floor(N/2)])*dt;
+    teSurf+=arrheniusFactor(Math.min(T[0],T[N-1]))*dt;
+    matCore+=maturityNS(T[Math.floor(N/2)],dt);
+    if(step%recordEvery===0||step===steps)snapshot(t);
+  }
+  var last=series[series.length-1];
+  function atDay(d){
+    var target=Math.min(d*24,totalH),best=series[0];
+    for(var j=0;j<series.length;j++)if(Math.abs(series[j].t-target)<Math.abs(best.t-target))best=series[j];
+    return best;
+  }
+  return {params:p,series:series,profiles:profiles,N:N,dx:dx,dt:dt,Fo:Fo,dTad:dTad,
+    peakCore:peakCore,peakCoreT:peakCoreT,maxDT:maxDT,maxDTT:maxDTT,
+    maxRisk:maxRisk,maxRiskT:maxRiskT,final:last,
+    fc3:atDay(3).fcCore,fc7:atDay(7).fcCore,
+    meanXi:xi.reduce(function(a,b){return a+b;},0)/N,
+    meanT:T.reduce(function(a,b){return a+b;},0)/N};
+}
+window.__app={simulate:simulate,adiabaticRise:adiabaticRise,arrheniusFactor:arrheniusFactor,
+  maturityNS:maturityNS,strengthCEB:strengthCEB,tensileStrength:tensileStrength,
+  elasticModulus:elasticModulus,thermalStress:thermalStress,riskIndex:riskIndex,
+  CEMENT:CEMENT,DEFAULTS:DEFAULTS,ALPHA:ALPHA};
+
+/* ---------- UI ---------- */
+var $=function(id){return document.getElementById(id);};
+var FIELDS=[['thick',' m',1],['cement',' kg/m³',0],['tplace',' °C',0],['tamb',' °C',0],
+ ['tamp',' °C',1],['h',' W/m²K',1],['fck',' MPa',0],['restraint','',2],['days',' 天',0]];
+var result=null,playing=false,playTimer=null;
+function readParams(){
+  var p={ctype:$('ctype').value,boundary:$('boundary').value};
+  FIELDS.forEach(function(f){p[f[0]]=parseFloat($(f[0]).value);});
+  return p;
+}
+function fmt(v,d){return Number(v).toFixed(d);}
+function drawChart(){
+  var cv=$('chart');if(!cv||!cv.getContext)return;var ctx=cv.getContext('2d');if(!ctx)return;
+  var W=cv.width,H=cv.height,pad={l:48,r:14,t:16,b:34};
+  ctx.clearRect(0,0,W,H);
+  var s=result.series,tMax=s[s.length-1].t;
+  var yMax=10,yMin=1e9;
+  s.forEach(function(r){yMax=Math.max(yMax,r.core,r.dT);yMin=Math.min(yMin,r.surf,r.amb);});
+  yMax=Math.ceil((yMax+4)/10)*10;yMin=Math.min(0,Math.floor(yMin/10)*10);
+  function X(t){return pad.l+(W-pad.l-pad.r)*t/tMax;}
+  function Y(v){return pad.t+(H-pad.t-pad.b)*(1-(v-yMin)/(yMax-yMin));}
+  ctx.strokeStyle='#3d362c';ctx.fillStyle='#b8ab98';ctx.font='12px system-ui';ctx.lineWidth=1;
+  for(var v=yMin;v<=yMax;v+=10){ctx.beginPath();ctx.moveTo(pad.l,Y(v));ctx.lineTo(W-pad.r,Y(v));ctx.stroke();ctx.fillText(v+'°',10,Y(v)+4);}
+  for(var d=0;d<=tMax/24;d+=Math.max(1,Math.round(tMax/24/7))){ctx.fillText(d+'天',X(d*24)-8,H-12);}
+  // 20C delta-T警戒
+  ctx.strokeStyle='#777';ctx.setLineDash([6,5]);ctx.beginPath();ctx.moveTo(pad.l,Y(20));ctx.lineTo(W-pad.r,Y(20));ctx.stroke();ctx.setLineDash([]);
+  function line(key,color,width){
+    ctx.strokeStyle=color;ctx.lineWidth=width;ctx.beginPath();
+    s.forEach(function(r,i){var x=X(r.t),y=Y(r[key]);i?ctx.lineTo(x,y):ctx.moveTo(x,y);});
+    ctx.stroke();
+  }
+  line('amb','#6b6257',1);line('dT','#f59e0b',2);line('surf','#38bdf8',2);line('core','#f87171',2.5);
+  var tv=parseFloat($('time').value);
+  ctx.strokeStyle='#f3ede4';ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(X(tv),pad.t);ctx.lineTo(X(tv),H-pad.b);ctx.stroke();
+}
+function drawProfile(){
+  var cv=$('profile');if(!cv||!cv.getContext)return;var ctx=cv.getContext('2d');if(!ctx)return;
+  var W=cv.width,H=cv.height,pad={l:48,r:14,t:16,b:34};
+  ctx.clearRect(0,0,W,H);
+  var tv=parseFloat($('time').value);
+  var idx=0;result.series.forEach(function(r,i){if(Math.abs(r.t-tv)<Math.abs(result.series[idx].t-tv))idx=i;});
+  var prof=result.profiles[idx],L=result.params.thick;
+  var yMax=Math.ceil((Math.max.apply(null,prof)+4)/10)*10;
+  var yMin=Math.min(0,Math.floor(Math.min.apply(null,prof)/10)*10);
+  function X(x){return pad.l+(W-pad.l-pad.r)*x/L;}
+  function Y(v){return pad.t+(H-pad.t-pad.b)*(1-(v-yMin)/(yMax-yMin));}
+  ctx.strokeStyle='#3d362c';ctx.fillStyle='#b8ab98';ctx.font='12px system-ui';
+  for(var v=yMin;v<=yMax;v+=10){ctx.beginPath();ctx.moveTo(pad.l,Y(v));ctx.lineTo(W-pad.r,Y(v));ctx.stroke();ctx.fillText(v+'°',10,Y(v)+4);}
+  ctx.fillText('底面 0 m',pad.l,H-12);ctx.fillText('頂面 '+fmt(L,1)+' m',W-90,H-12);
+  var grad=ctx.createLinearGradient(pad.l,0,W-pad.r,0);
+  grad.addColorStop(0,'#38bdf8');grad.addColorStop(0.5,'#f87171');grad.addColorStop(1,'#38bdf8');
+  ctx.strokeStyle=grad;ctx.lineWidth=3;ctx.beginPath();
+  prof.forEach(function(Tv,i){var x=X(i*result.dx),y=Y(Tv);i?ctx.lineTo(x,y):ctx.moveTo(x,y);});
+  ctx.stroke();
+  ctx.lineTo(X(L),Y(yMin));ctx.lineTo(X(0),Y(yMin));ctx.closePath();
+  ctx.fillStyle='rgba(245,158,11,.14)';ctx.fill();
+  var r=result.series[idx];
+  $('v-time').textContent=fmt(r.t/24,1)+' 天（核心 '+fmt(r.core,1)+'°C，表面 '+fmt(r.surf,1)+'°C，ΔT '+fmt(r.dT,1)+'°C，核心強度 '+fmt(r.fcCore,1)+' MPa）';
+}
+function render(){
+  var p=readParams();
+  FIELDS.forEach(function(f){$('v-'+f[0]).textContent=fmt(p[f[0]],f[2])+f[1];});
+  result=simulate(p);
+  var timeEl=$('time');timeEl.max=p.days*24;
+  if(parseFloat(timeEl.value)>p.days*24)timeEl.value=p.days*24;
+  drawChart();drawProfile();
+  var r=result;
+  var stats=[
+    ['核心最高溫',fmt(r.peakCore,1)+' °C','於 '+fmt(r.peakCoreT/24,1)+' 天'],
+    ['最大內外溫差',fmt(r.maxDT,1)+' °C','於 '+fmt(r.maxDTT/24,1)+' 天（警戒 20°C）'],
+    ['絕熱溫升潛力',fmt(r.dTad,1)+' °C','水泥 '+p.cement+' kg/m³'],
+    ['開裂風險指數',fmt(r.maxRisk,2),'σ/f<sub>ct</sub> 峰值，>1 高風險'],
+    ['核心強度 3 天',fmt(r.fc3,1)+' MPa','成熟度等效齡期推估'],
+    ['核心強度 7 天',fmt(r.fc7,1)+' MPa','f<sub>ck</sub>='+p.fck+' MPa'],
+    ['等效齡期（期末）',fmt(r.final.teDays,1)+' 天','實際 '+p.days+' 天'],
+    ['成熟度（期末）',Math.round(r.final.maturity).toLocaleString()+' °C·h','Nurse–Saul，基準 −10°C']
+  ];
+  $('stats').innerHTML=stats.map(function(s){
+    return '<div class="stat"><div class="k">'+s[0]+'</div><div class="v">'+s[1]+'</div><div class="k">'+s[2]+'</div></div>';
+  }).join('');
+  var v=$('verdict'),level,msg;
+  if(r.maxDT>25||r.maxRisk>1){level='high';msg='🔴 熱裂縫高風險：最大溫差 '+fmt(r.maxDT,1)+'°C、風險指數 '+fmt(r.maxRisk,2)+'。建議降低水泥用量或改低熱水泥、降低澆置溫度、加強保溫使表面不致過冷（調低 h）、分層澆置或埋設冷卻水管。';}
+  else if(r.maxDT>20||r.maxRisk>0.7){level='mid';msg='🟠 接近警戒：最大溫差 '+fmt(r.maxDT,1)+'°C 已超過常用 20°C 管制值或應力接近抗拉強度。建議加強保溫養護並監測核心／表面溫度，拆模時避免表面驟冷。';}
+  else{level='';msg='🟢 溫差與應力在教學模型的安全範圍內（最大 ΔT '+fmt(r.maxDT,1)+'°C，風險指數 '+fmt(r.maxRisk,2)+'）。仍應持續養護保濕，並注意降溫階段的收縮與約束應力。';}
+  v.className='warn '+level;v.innerHTML=msg;
+}
+FIELDS.forEach(function(f){$(f[0]).addEventListener('input',render);});
+$('ctype').addEventListener('change',render);
+$('boundary').addEventListener('change',render);
+$('time').addEventListener('input',function(){drawChart();drawProfile();});
+var PRESETS={
+  mass:{thick:3,cement:380,tplace:26,tamb:28,h:8,boundary:'top',ctype:'normal'},
+  thin:{thick:0.5,cement:320,tplace:22,tamb:24,h:12,boundary:'both',ctype:'normal'},
+  insul:{thick:2.5,cement:340,tplace:22,tamb:15,h:1.5,boundary:'both',ctype:'slow'},
+  cold:{thick:1.5,cement:360,tplace:12,tamb:2,tamp:5,h:15,boundary:'both',ctype:'rapid'}
+};
+document.querySelectorAll('[data-preset]').forEach(function(btn){
+  btn.addEventListener('click',function(){
+    var pr=PRESETS[btn.getAttribute('data-preset')];
+    Object.keys(pr).forEach(function(k){if($(k))$(k).value=pr[k];});
+    render();
+  });
+});
+$('play').addEventListener('click',function(){
+  playing=!playing;this.textContent=playing?'⏸ 暫停':'▶ 播放時間';
+  if(playing){
+    playTimer=setInterval(function(){
+      var el=$('time'),v=parseFloat(el.value)+4;
+      if(v>parseFloat(el.max))v=0;
+      el.value=v;drawChart();drawProfile();
+    },60);
+  }else clearInterval(playTimer);
+});
+render();
+})();
+</script>
+</body>
+</html>
